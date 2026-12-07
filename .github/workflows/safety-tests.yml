@@ -1,0 +1,24 @@
+name: Safety tests
+on:
+  pull_request:
+  push:
+    branches:
+      - 'sandbox/**'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TASTYTRADE_ENABLED: '0'
+      READ_ONLY: '1'
+      KILL_SWITCH: '1'
+      TASTYTRADE_BASE_URL: https://api.cert.tastyworks.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun test
