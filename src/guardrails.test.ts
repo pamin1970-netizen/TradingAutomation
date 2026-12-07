@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkGuardrails, notionalUsd, type Limits } from "./guardrails";
+import { checkGuardrails, notionalUsd, maximumLossUsd, type Limits } from "./guardrails";
 import { consumePreview, createPreview } from "./approvals";
 import type { ParsedOrder } from "./types";
 
@@ -41,3 +41,43 @@ describe("approvals", () => {
   });
 });
 
+
+describe("conservative expiry risk", () => {
+  const leg = (strike: number, side: "BUY" | "SELL", optionType: "CALL" | "PUT", quantity = 1): ParsedOrder["legs"][number] =>
+    ({ underlying: "SPY", expiration: "2026-12-18", strike, side, optionType, quantity, effect: "OPEN" });
+  const spread = (legs: ParsedOrder["legs"], price = 2, priceEffect: "DEBIT" | "CREDIT" = "CREDIT"): ParsedOrder =>
+    ({ legs, price, priceEffect, timeInForce: "Day" });
+  test("25-wide credit spread cannot pass a $500 risk cap", () => {
+    const o = spread([leg(500,"SELL","PUT"),leg(475,"BUY","PUT")]);
+    expect(maximumLossUsd(o)).toBe(2500);
+    expect(checkGuardrails(o,limits,0).length).toBeGreaterThan(0);
+  });
+  test("debit vertical caps expiry loss at debit", () => {
+    expect(maximumLossUsd(spread([leg(500,"BUY","CALL"),leg(505,"SELL","CALL")],2,"DEBIT"))).toBe(200);
+  });
+  test("long butterfly with 1:2:1 legs includes conservative debit", () => {
+    expect(maximumLossUsd(spread([leg(495,"BUY","CALL"),leg(500,"SELL","CALL",2),leg(505,"BUY","CALL")],1,"DEBIT"))).toBe(200);
+  });
+  test("iron condor uses larger wing rather than collected premium", () => {
+    expect(maximumLossUsd(spread([leg(490,"BUY","PUT"),leg(495,"SELL","PUT"),leg(505,"SELL","CALL"),leg(515,"BUY","CALL")]))).toBe(1000);
+  });
+  test("uncovered call and short call ratio are rejected", () => {
+    for (const legs of [[leg(500,"SELL","CALL")],[leg(495,"BUY","CALL"),leg(500,"SELL","CALL",2)]]) {
+      expect(maximumLossUsd(spread(legs))).toBe(Infinity);
+      expect(checkGuardrails(spread(legs),limits,0).length).toBeGreaterThan(0);
+    }
+  });
+  test("short put includes full strike exposure, not premium", () => {
+    expect(maximumLossUsd(spread([leg(500,"SELL","PUT")]))).toBe(50000);
+  });
+  test("mixed expirations and closing legs fail closed", () => {
+    expect(maximumLossUsd(spread([leg(500,"SELL","PUT"),{...leg(495,"BUY","PUT"),expiration:"2026-12-21"}]))).toBe(Infinity);
+    expect(maximumLossUsd(spread([{...leg(500,"BUY","CALL"),effect:"CLOSE"}]))).toBe(Infinity);
+  });
+  test("daily cap checks conservative loss", () => {
+    expect(checkGuardrails(spread([leg(500,"SELL","PUT"),leg(495,"BUY","PUT")]),limits,1600).join()).toContain("Daily cap");
+  });
+  test("nonfinite prices fail closed", () => {
+    expect(maximumLossUsd(order(Infinity))).toBe(Infinity);
+  });
+});
