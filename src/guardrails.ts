@@ -28,15 +28,34 @@ export function notionalUsd(order: ParsedOrder): number {
   return Math.round(order.price * 100 * maxQty * 100) / 100;
 }
 
+// Conservative expiry loss for same-expiry, opening-only, standard 100 multiplier options.
+export function maximumLossUsd(order: ParsedOrder): number {
+  const legs = order.legs;
+  if (!legs.length || !Number.isFinite(order.price) || order.price <= 0 ||
+      legs.some(l => l.effect !== "OPEN" || l.expiration !== legs[0].expiration ||
+        l.underlying !== legs[0].underlying || !Number.isFinite(l.strike) ||
+        l.strike <= 0 || !Number.isSafeInteger(l.quantity) || l.quantity <= 0)) return Infinity;
+  const qty = Math.max(...legs.map(l => l.quantity));
+  // Conservative premium treatment: do not offset losses with expected credits.
+  const debit = order.priceEffect === "DEBIT" ? order.price * qty * 100 : 0;
+  const sign = (l: ParsedOrder["legs"][number]) => l.side === "BUY" ? 1 : -1;
+  const callSlope = legs.filter(l => l.optionType === "CALL").reduce((s,l) => s + sign(l)*l.quantity,0);
+  if (callSlope < 0) return Infinity;
+  const worst = Math.min(...[0,...legs.map(l=>l.strike)].map(s =>
+    legs.reduce((v,l)=>v+100*sign(l)*l.quantity*Math.max(0,l.optionType==="CALL"?s-l.strike:l.strike-s),0)-debit));
+  return Math.ceil(Math.max(0,-worst)*100)/100;
+}
+
 export function checkGuardrails(order: ParsedOrder, limits: Limits, spentToday: number): string[] {
   const errors: string[] = [];
   const contracts = order.legs.reduce((s, l) => s + l.quantity, 0);
   if (contracts > limits.maxContracts) {
     errors.push(`Total contracts ${contracts} exceeds max ${limits.maxContracts}.`);
   }
-  const notional = notionalUsd(order);
+  const notional = maximumLossUsd(order);
+  if (!Number.isFinite(notional)) errors.push("Unsupported or undefined-risk order.");
   if (notional > limits.maxOrderValue) {
-    errors.push(`Order value $${notional} exceeds max $${limits.maxOrderValue}.`);
+    errors.push(`Conservative maximum loss $${notional} exceeds max $${limits.maxOrderValue}.`);
   }
   if (spentToday + notional > limits.dailyCap) {
     errors.push(`Daily cap $${limits.dailyCap} would be exceeded (spent today $${spentToday}).`);
