@@ -1,7 +1,9 @@
 import type { BrokerAdapter, DryRunResult, OptionLeg, ParsedOrder, PlaceResult } from "../types";
 
 // Sandbox: https://api.cert.tastyworks.com  Production: https://api.tastyworks.com
-const BASE = process.env.TASTYTRADE_BASE_URL ?? "https://api.tastyworks.com";
+const SANDBOX = "https://api.cert.tastyworks.com";
+const BASE = process.env.TASTYTRADE_BASE_URL ?? SANDBOX;
+if (BASE !== SANDBOX) throw new Error("Only the Tastytrade sandbox is permitted during safety hardening");
 
 function env(key: string): string {
   const v = process.env[key];
@@ -91,10 +93,7 @@ export const tastytradeAdapter: BrokerAdapter = {
     };
   },
 
-  async place(order): Promise<PlaceResult> {
-    const json = await request(`${accountPath()}/orders`, "POST", buildPayload(order));
-    const o = json.data?.order ?? {};
-    return { orderId: String(o.id ?? ""), status: String(o.status ?? "unknown") };
+  async place(): Promise<PlaceResult> {
+    throw new Error("Order placement disabled during safety hardening");
   },
 };
-
